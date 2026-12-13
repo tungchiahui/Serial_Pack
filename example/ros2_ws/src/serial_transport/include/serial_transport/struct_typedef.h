@@ -1,10 +1,8 @@
-#ifndef STRUCT_TYPEDEF_H_
-#define STRUCT_TYPEDEF_H_
+#pragma once
 
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef unsigned char bool_t;
-typedef float  fp32;
+typedef float fp32;
 typedef double fp64;
-
-#endif

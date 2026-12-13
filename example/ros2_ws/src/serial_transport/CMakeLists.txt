@@ -16,7 +16,7 @@ add_library(${PROJECT_NAME}
   src/serial_transport.cpp
 )
 
-# Require C++23
+# Require C++20
 target_compile_features(${PROJECT_NAME} PUBLIC c_std_17 cxx_std_20)  # Require C17 and C++20
 
 
