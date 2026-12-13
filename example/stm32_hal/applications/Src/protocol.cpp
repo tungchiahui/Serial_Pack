@@ -63,6 +63,12 @@ void PayloadWriter::write_u32(std::uint32_t value) noexcept
     write_u8(static_cast<std::uint8_t>(value));
 }
 
+void PayloadWriter::write_u64(std::uint64_t value) noexcept
+{
+    write_u32(static_cast<std::uint32_t>(value >> 32));
+    write_u32(static_cast<std::uint32_t>(value));
+}
+
 PayloadReader::PayloadReader(std::span<const std::uint8_t> payload,
                              std::size_t bool_count) noexcept
     : payload_(payload), cursor_((bool_count + 7) / 8)
@@ -92,6 +98,12 @@ std::uint32_t PayloadReader::read_u32() noexcept
 {
     const auto high = static_cast<std::uint32_t>(read_u16());
     return (high << 16) | read_u16();
+}
+
+std::uint64_t PayloadReader::read_u64() noexcept
+{
+    const auto high = static_cast<std::uint64_t>(read_u32());
+    return (high << 32) | read_u32();
 }
 
 void finish_frame(std::span<std::uint8_t> output,

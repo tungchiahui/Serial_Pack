@@ -35,7 +35,10 @@ inline constexpr bool scalar = std::is_same_v<T, bool> ||
                                std::is_same_v<T, std::uint16_t> ||
                                std::is_same_v<T, std::int32_t> ||
                                std::is_same_v<T, std::uint32_t> ||
-                               std::is_same_v<T, float>;
+                               std::is_same_v<T, float> ||
+                               std::is_same_v<T, std::int64_t> ||
+                               std::is_same_v<T, std::uint64_t> ||
+                               std::is_same_v<T, double>;
 
 template <typename T>
 struct Field
@@ -68,6 +71,10 @@ constexpr int group() noexcept
     {
         return 4;
     }
+    else if constexpr (std::is_same_v<Value, double>)
+    {
+        return 6;
+    }
     else if constexpr (sizeof(Value) == 1)
     {
         return 1;
@@ -76,9 +83,13 @@ constexpr int group() noexcept
     {
         return 2;
     }
-    else
+    else if constexpr (sizeof(Value) == 4)
     {
         return 3;
+    }
+    else
+    {
+        return 5;
     }
 }
 
@@ -91,7 +102,8 @@ constexpr std::size_t count() noexcept
 template <typename... T>
 inline constexpr std::size_t payload_size =
     (count<0, T...>() + 7) / 8 + count<1, T...>() +
-    2 * count<2, T...>() + 4 * count<3, T...>() + 4 * count<4, T...>();
+    2 * count<2, T...>() + 4 * count<3, T...>() + 4 * count<4, T...>() +
+    8 * count<5, T...>() + 8 * count<6, T...>();
 
 template <int Group, typename T, typename Function>
 void visit(T& field, Function&& function) noexcept
@@ -124,6 +136,7 @@ class PayloadWriter
     void write_u8(std::uint8_t value) noexcept;
     void write_u16(std::uint16_t value) noexcept;
     void write_u32(std::uint32_t value) noexcept;
+    void write_u64(std::uint64_t value) noexcept;
 
   private:
     std::span<std::uint8_t> payload_;
@@ -141,6 +154,7 @@ class PayloadReader
     std::uint8_t read_u8() noexcept;
     std::uint16_t read_u16() noexcept;
     std::uint32_t read_u32() noexcept;
+    std::uint64_t read_u64() noexcept;
 
   private:
     std::span<const std::uint8_t> payload_;
@@ -158,6 +172,8 @@ concept WireField = detail::Traits<T>::supported;
 
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559,
               "wire_protocol requires IEEE 754 float32");
+static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559,
+              "wire_protocol requires IEEE 754 float64");
 
 namespace detail
 {
@@ -169,11 +185,7 @@ namespace detail
 template <typename T>
 void write_field(PayloadWriter& writer, T value) noexcept
 {
-    if constexpr (std::is_same_v<T, float>)
-    {
-        writer.write_u32(std::bit_cast<std::uint32_t>(value));
-    }
-    else if constexpr (sizeof(T) == 1)
+    if constexpr (sizeof(T) == 1)
     {
         writer.write_u8(std::bit_cast<std::uint8_t>(value));
     }
@@ -181,20 +193,20 @@ void write_field(PayloadWriter& writer, T value) noexcept
     {
         writer.write_u16(std::bit_cast<std::uint16_t>(value));
     }
-    else
+    else if constexpr (sizeof(T) == 4)
     {
         writer.write_u32(std::bit_cast<std::uint32_t>(value));
+    }
+    else
+    {
+        writer.write_u64(std::bit_cast<std::uint64_t>(value));
     }
 }
 
 template <typename T>
 void read_field(PayloadReader& reader, T& value) noexcept
 {
-    if constexpr (std::is_same_v<T, float>)
-    {
-        value = std::bit_cast<float>(reader.read_u32());
-    }
-    else if constexpr (sizeof(T) == 1)
+    if constexpr (sizeof(T) == 1)
     {
         value = std::bit_cast<T>(reader.read_u8());
     }
@@ -202,9 +214,13 @@ void read_field(PayloadReader& reader, T& value) noexcept
     {
         value = std::bit_cast<T>(reader.read_u16());
     }
-    else
+    else if constexpr (sizeof(T) == 4)
     {
         value = std::bit_cast<T>(reader.read_u32());
+    }
+    else
+    {
+        value = std::bit_cast<T>(reader.read_u64());
     }
 }
 
@@ -229,6 +245,8 @@ template <WireField... T>
     (visit<2>(fields, write_value), ...);
     (visit<3>(fields, write_value), ...);
     (visit<4>(fields, write_value), ...);
+    (visit<5>(fields, write_value), ...);
+    (visit<6>(fields, write_value), ...);
     finish_frame(output, command);
     return output;
 }
@@ -264,6 +282,8 @@ struct FrameView
         (visit<2>(fields, read_value), ...);
         (visit<3>(fields, read_value), ...);
         (visit<4>(fields, read_value), ...);
+        (visit<5>(fields, read_value), ...);
+        (visit<6>(fields, read_value), ...);
         return true;
     }
 };
