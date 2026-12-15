@@ -3,6 +3,8 @@
 #include <numeric> // 为了提供std::midpoint
 #include <cmath>
 #include <algorithm>
+#include <ratio>
+#include <utility>
 
 namespace clock_sync
 {
@@ -383,6 +385,139 @@ std::optional<ClockModel> ClockSyncAlgorithm::estimate_clock_model() const
 std::optional<ClockModel> ClockSyncAlgorithm::get_clock_model() const
 {
     return clock_model_;
+}
+
+
+//======================================================
+// Remote 时间戳转换为 Host 纳秒时间戳
+//======================================================
+std::optional<uint64_t> ClockSyncAlgorithm::to_host_ns(uint64_t remote_timestamp_us) const
+{
+    // 尚未建立时钟模型，无法进行时间转换
+    if (!clock_model_.has_value())
+    {
+        return std::nullopt;
+    }
+
+    // 1us = 1000ns
+    constexpr uint64_t NS_PER_US = 1000;
+
+    // 允许参与计算的最大时间戳
+    constexpr uint64_t MAX_TIMESTAMP_NS =
+        static_cast<uint64_t>(
+            std::numeric_limits<int64_t>::max());
+
+    // 防止微秒转换为纳秒时发生溢出
+    if (remote_timestamp_us > MAX_TIMESTAMP_NS / NS_PER_US)
+    {
+        return std::nullopt;
+    }
+
+    // 获取当前时钟模型
+    const auto& model = *clock_model_;
+
+    //==================================================
+    // 计算 Remote 相对于参考时间的时间差
+    //==================================================
+
+    // 将 Remote 时间戳转换为 ns
+    int64_t remote_ns =
+        static_cast<int64_t>(
+            remote_timestamp_us * NS_PER_US);
+
+    // Remote 时间差 = Tr - R0
+    int64_t remote_delta_ns =
+        remote_ns -
+        static_cast<int64_t>(model.remote_reference_ns);
+
+    //==================================================
+    // 进行时钟频率偏差补偿
+    //==================================================
+
+    // Host 时间差 = a * (Tr - R0)
+    fp64 mapped_delta = std::round(
+        model.rate_ratio *
+        static_cast<fp64>(remote_delta_ns));
+
+    //==================================================
+    // 检查浮点数转换为整数时是否溢出
+    //==================================================
+
+    // 2^63
+    constexpr fp64 INT64_LIMIT = 0x1p63;
+
+    if (!std::isfinite(mapped_delta) ||
+        mapped_delta <= -INT64_LIMIT ||
+        mapped_delta >= INT64_LIMIT)
+    {
+        return std::nullopt;
+    }
+
+    int64_t host_delta_ns =
+        static_cast<int64_t>(mapped_delta);
+
+    int64_t host_reference_ns =
+        static_cast<int64_t>(model.host_reference_ns);
+
+    //==================================================
+    // 检查最终 Host 时间戳的范围
+    //==================================================
+
+    // 防止结果为负数或者整数加法溢出
+    if (host_delta_ns < -host_reference_ns ||
+        host_delta_ns >
+        std::numeric_limits<int64_t>::max() - host_reference_ns)
+    {
+        return std::nullopt;
+    }
+
+    // Th = H0 + a * (Tr - R0)
+    return static_cast<uint64_t>(
+        host_reference_ns + host_delta_ns);
+}
+
+
+//======================================================
+// Remote 时间戳转换为 Host 单调时钟时间点
+//======================================================
+std::optional<std::chrono::steady_clock::time_point> ClockSyncAlgorithm::to_host_steady_time(uint64_t remote_timestamp_us) const
+{
+    // 调用纳秒时间戳转换接口
+    auto host_ns = to_host_ns(remote_timestamp_us);
+
+    // 转换失败
+    if (!host_ns.has_value())
+    {
+        return std::nullopt;
+    }
+
+    // 简化类型名称
+    using Clock = std::chrono::steady_clock;
+
+    // 计算 steady_clock 每个计时单位对应多少纳秒
+    using TickNs =
+        std::ratio_divide<Clock::period, std::nano>;
+
+    // 当前实现要求原生计时单位为整数纳秒
+    static_assert(
+        TickNs::den == 1,
+        "steady_clock ticks must be whole nanoseconds");
+
+    // 将纳秒转换为 steady_clock 原生计数值
+    uint64_t ticks =
+        host_ns.value() /
+        static_cast<uint64_t>(TickNs::num);
+
+    // 防止转换为原生计数类型时溢出
+    if (!std::in_range<Clock::rep>(ticks))
+    {
+        return std::nullopt;
+    }
+
+    // 构造 Host 单调时钟时间点
+    return Clock::time_point(
+        Clock::duration(
+            static_cast<Clock::rep>(ticks)));
 }
 
 

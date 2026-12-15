@@ -5,6 +5,7 @@
 #include <vector>
 #include <deque>
 #include <cstddef> // 为了提供std::size_t
+#include <chrono>
 
 namespace clock_sync
 {
@@ -62,6 +63,12 @@ public:
 
     // 获取当前时钟模型
     std::optional<ClockModel> get_clock_model() const;
+
+    // 将 Remote 微秒时间戳转换为 Host 纳秒时间戳
+    std::optional<uint64_t> to_host_ns(uint64_t remote_timestamp_us) const;
+
+    // 将 Remote 微秒时间戳转换为 Host 单调时钟时间点
+    std::optional<std::chrono::steady_clock::time_point> to_host_steady_time(uint64_t remote_timestamp_us) const;
 
 private:
 
