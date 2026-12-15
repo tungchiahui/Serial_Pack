@@ -13,9 +13,7 @@ find_package(ament_cmake REQUIRED)
 
 # Library
 add_library(${PROJECT_NAME}
-  src/host/sync_math.cpp
-  src/host/clock_estimator.cpp
-  src/host/clock_mapper.cpp
+  src/host/clock_sync_algorithm.cpp
   src/host/host_synchronizer.cpp
   src/remote/remote_responder.cpp
 )
