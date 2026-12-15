@@ -86,4 +86,92 @@ std::optional<SyncMeasurement> ClockSyncAlgorithm::calculate(const SyncResponse&
     return measurement;
 }
 
+
+
+//======================================================
+// 添加同步样本
+//======================================================
+
+bool ClockSyncAlgorithm::add_sample(const SyncResponse& response,uint64_t t4_host_ns)
+{
+    // 调用四时间戳计算函数
+    auto measurement = calculate(response, t4_host_ns);
+
+    // 如果本轮时间戳不合法，则不保存(返回了std::nullopt)
+    if (!measurement.has_value())
+    {
+        return false;
+    }
+
+    // 将最新的同步样本添加到队列末尾
+    samples_.push_back(measurement.value());
+
+    // 如果超过最大样本数量，则删除最早的样本
+    if (samples_.size() > MAX_SAMPLES)
+    {
+        samples_.pop_front();
+    }
+
+    return true;
+}
+
+
+//======================================================
+// RTT 滤波
+//======================================================
+
+std::vector<SyncMeasurement> ClockSyncAlgorithm::get_filtered_samples() const
+{
+    // 用于保存通过筛选的样本
+    std::vector<SyncMeasurement> filtered_samples;
+
+    // 没有历史样本时，直接返回空容器
+    if (samples_.empty())
+    {
+        return filtered_samples;
+    }
+
+    //==================================================
+    // 寻找最小 RTT
+    //==================================================
+
+    uint64_t min_rtt_ns = samples_.front().rtt_ns;
+
+    for (const auto& sample : samples_)
+    {
+        if (sample.rtt_ns < min_rtt_ns)
+        {
+            min_rtt_ns = sample.rtt_ns;
+        }
+    }
+
+    //==================================================
+    // 筛选低 RTT 样本
+    //==================================================
+
+    for (const auto& sample : samples_)
+    {
+        // RTT 与最小 RTT 的差值不能超过容许偏差
+        if (sample.rtt_ns - min_rtt_ns <= RTT_TOLERANCE_NS)
+        {
+            filtered_samples.push_back(sample);
+        }
+    }
+
+    return filtered_samples;
+}
+
+// 获取当前历史样本数量
+std::size_t ClockSyncAlgorithm::get_sample_count() const
+{
+    return samples_.size();
+}
+
+// 清空历史同步样本
+void ClockSyncAlgorithm::reset()
+{
+    samples_.clear();
+}
+
+
 } // namespace clock_sync
