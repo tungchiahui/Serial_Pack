@@ -10,6 +10,8 @@ namespace clock_sync
 
 std::optional<SyncRequest> HostSynchronizer::make_request(uint64_t t1_host_ns)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
+
     // 如果上一轮请求还没有结束，则不创建新请求
     if (pending_request_.has_value())
     {
@@ -49,6 +51,8 @@ std::optional<SyncRequest> HostSynchronizer::make_request(uint64_t t1_host_ns)
 
 bool HostSynchronizer::has_pending_request() const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
+
     return pending_request_.has_value();
 }
 
@@ -58,6 +62,8 @@ bool HostSynchronizer::has_pending_request() const
 
 void HostSynchronizer::cancel_pending_request()
 {
+    std::lock_guard<std::mutex> lock(mutex_);
+
     pending_request_.reset();
 }
 
@@ -67,6 +73,13 @@ void HostSynchronizer::cancel_pending_request()
 //======================================================
 
 bool HostSynchronizer::check_timeout(uint64_t now_host_ns)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    return check_timeout_unlocked(now_host_ns);
+}
+
+bool HostSynchronizer::check_timeout_unlocked(uint64_t now_host_ns)
 {
     // 当前没有待处理请求
     if (!pending_request_.has_value())
@@ -115,6 +128,8 @@ bool HostSynchronizer::check_timeout(uint64_t now_host_ns)
 
 bool HostSynchronizer::handle_response(const SyncResponse& response,uint64_t t4_host_ns)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
+
     // 当前没有待处理请求，拒绝响应
     if (!pending_request_.has_value())
     {
@@ -148,7 +163,7 @@ bool HostSynchronizer::handle_response(const SyncResponse& response,uint64_t t4_
     }
 
     // 检查响应到达时，请求是否已经超时
-    if (check_timeout(t4_host_ns))
+    if (check_timeout_unlocked(t4_host_ns))
     {
         return false;
     }
@@ -188,7 +203,7 @@ bool HostSynchronizer::handle_response(const SyncResponse& response,uint64_t t4_
 
     // 检查模型是否过期
     bool model_expired =
-        get_sync_state(t4_host_ns) == SyncState::Expired;
+        get_sync_state_unlocked(t4_host_ns) == SyncState::Expired;
 
     // 检查同步样本是否长时间中断
     bool sample_gap_expired =
@@ -226,6 +241,8 @@ bool HostSynchronizer::handle_response(const SyncResponse& response,uint64_t t4_
 std::optional<uint32_t>
 HostSynchronizer::get_remote_boot_id() const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
+
     return remote_boot_id_;
 }
 
@@ -233,6 +250,8 @@ HostSynchronizer::get_remote_boot_id() const
 std::optional<ClockModel>
 HostSynchronizer::get_clock_model() const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
+
     return algorithm_.get_clock_model();
 }
 
@@ -242,6 +261,14 @@ HostSynchronizer::get_clock_model() const
 //======================================================
 
 SyncState HostSynchronizer::get_sync_state(
+    uint64_t now_host_ns) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    return get_sync_state_unlocked(now_host_ns);
+}
+
+SyncState HostSynchronizer::get_sync_state_unlocked(
     uint64_t now_host_ns) const
 {
     // 获取当前时钟模型
@@ -295,6 +322,63 @@ bool HostSynchronizer::is_synchronized(
 
     return state == SyncState::OffsetSynced ||
            state == SyncState::DriftSynced;
+}
+
+//======================================================
+// Remote 时间戳转换为 Host 纳秒时间戳
+//======================================================
+
+std::optional<uint64_t> HostSynchronizer::to_host_ns(
+    uint64_t remote_timestamp_us,
+    uint64_t now_host_ns) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    SyncState state = get_sync_state_unlocked(now_host_ns);
+    if (state != SyncState::OffsetSynced &&
+        state != SyncState::DriftSynced)
+    {
+        return std::nullopt;
+    }
+
+    return algorithm_.to_host_ns(remote_timestamp_us);
+}
+
+//======================================================
+// Remote 时间戳转换为 Host 单调时钟时间点
+//======================================================
+
+std::optional<std::chrono::steady_clock::time_point>
+HostSynchronizer::to_host_steady_time(
+    uint64_t remote_timestamp_us,
+    uint64_t now_host_ns) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    SyncState state = get_sync_state_unlocked(now_host_ns);
+    if (state != SyncState::OffsetSynced &&
+        state != SyncState::DriftSynced)
+    {
+        return std::nullopt;
+    }
+
+    return algorithm_.to_host_steady_time(remote_timestamp_us);
+}
+
+//======================================================
+// 重置整个 Host 时间同步会话
+//======================================================
+
+void HostSynchronizer::reset()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    pending_request_.reset();
+    remote_boot_id_.reset();
+    last_accepted_t4_host_ns_.reset();
+    algorithm_.reset();
+
+    // 保留 next_seq_，避免旧响应与新请求发生匹配
 }
 
 } // namespace clock_sync

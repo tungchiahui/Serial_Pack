@@ -7,6 +7,7 @@ endif()
 
 # find dependencies
 find_package(ament_cmake REQUIRED)
+find_package(Threads REQUIRED)
 # uncomment the following section in order to fill in
 # further dependencies manually.
 # find_package(<dependency> REQUIRED)
@@ -20,6 +21,8 @@ add_library(${PROJECT_NAME}
 
 # Require C++20
 target_compile_features(${PROJECT_NAME} PUBLIC c_std_17 cxx_std_20)  # Require C17 and C++20
+
+target_link_libraries(${PROJECT_NAME} PUBLIC Threads::Threads)
 
 # Header path
 target_include_directories(${PROJECT_NAME}
@@ -49,8 +52,14 @@ ament_export_targets(
 )
 
 ament_export_include_directories(include)
+ament_export_dependencies(Threads)
 
 if(BUILD_TESTING)
+  enable_testing()
+  add_executable(test_host_synchronizer test/test_host_synchronizer.cpp)
+  target_link_libraries(test_host_synchronizer PRIVATE ${PROJECT_NAME})
+  add_test(NAME test_host_synchronizer COMMAND test_host_synchronizer)
+
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files
