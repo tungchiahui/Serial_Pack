@@ -61,4 +61,107 @@ void HostSynchronizer::cancel_pending_request()
     pending_request_.reset();
 }
 
+
+//======================================================
+// 检查同步请求是否超时
+//======================================================
+
+bool HostSynchronizer::check_timeout(uint64_t now_host_ns)
+{
+    // 当前没有待处理请求
+    if (!pending_request_.has_value())
+    {
+        return false;
+    }
+
+    // 检查时间戳范围
+    constexpr uint64_t MAX_TIMESTAMP_NS =
+        static_cast<uint64_t>(
+            std::numeric_limits<int64_t>::max());
+
+    if (now_host_ns > MAX_TIMESTAMP_NS)
+    {
+        return false;
+    }
+
+    // 获取本轮请求的发送时间
+    uint64_t t1 = pending_request_->t1_host_ns;
+
+    // 防止无符号整数减法发生回绕
+    if (now_host_ns < t1)
+    {
+        return false;
+    }
+
+    // 计算当前已经等待的时间
+    uint64_t elapsed_ns = now_host_ns - t1;
+
+    // 判断是否达到超时时间
+    if (elapsed_ns >= REQUEST_TIMEOUT_NS)
+    {
+        // 清除已经超时的请求
+        pending_request_.reset();
+
+        return true;
+    }
+
+    return false;
+}
+
+
+//======================================================
+// 处理 Remote 返回的同步响应
+//======================================================
+
+bool HostSynchronizer::handle_response(const SyncResponse& response,uint64_t t4_host_ns)
+{
+    // 当前没有待处理请求，拒绝响应
+    if (!pending_request_.has_value())
+    {
+        return false;
+    }
+
+    // 检查响应序列号是否一致
+    if (response.seq != pending_request_->seq)
+    {
+        return false;
+    }
+
+    // 检查 Remote 返回的 T1 是否一致
+    if (response.t1_host_ns != pending_request_->t1_host_ns)
+    {
+        return false;
+    }
+
+    // 检查 T4 是否在支持的时间戳范围内
+    constexpr uint64_t MAX_TIMESTAMP_NS = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+
+    if (t4_host_ns > MAX_TIMESTAMP_NS)
+    {
+        return false;
+    }
+
+    // T4 不应该早于 T1
+    if (t4_host_ns < pending_request_->t1_host_ns)
+    {
+        return false;
+    }
+
+    // 检查响应到达时，请求是否已经超时
+    if (check_timeout(t4_host_ns))
+    {
+        return false;
+    }
+
+    // 响应匹配成功，结束本轮同步请求
+    pending_request_.reset();
+
+    // C3：后续在这里检测 boot_id，
+    // 并将同步样本交给 ClockSyncAlgorithm
+
+    return true;
+}
+
+
+
 } // namespace clock_sync

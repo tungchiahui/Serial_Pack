@@ -21,7 +21,17 @@ public:
     // 取消当前待处理请求
     void cancel_pending_request();
 
+    // 处理 Remote 返回的同步响应
+    bool handle_response(const SyncResponse& response,
+                         uint64_t t4_host_ns);
+
+    // 检查待处理请求是否超时
+    bool check_timeout(uint64_t now_host_ns);
+
 private:
+
+    // 同步请求超时时间，单位 ns，暂定为 100ms
+    static constexpr uint64_t REQUEST_TIMEOUT_NS = 100000000;
 
     // 下一轮同步请求的序列号
     uint32_t next_seq_ = 1;
