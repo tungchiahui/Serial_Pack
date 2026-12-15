@@ -153,34 +153,72 @@ bool HostSynchronizer::handle_response(const SyncResponse& response,uint64_t t4_
         return false;
     }
 
+
     // 响应匹配成功，结束本轮同步请求
     pending_request_.reset();
+
+    // 防止跨轮次的 Host 时间发生倒退
+    if (last_accepted_t4_host_ns_.has_value() &&
+        t4_host_ns < last_accepted_t4_host_ns_.value())
+    {
+        return false;
+    }
 
     //======================================================
     // 检查 Remote 时钟纪元
     //======================================================
 
-    // 第一次收到 Remote 响应
     if (!remote_boot_id_.has_value())
     {
         remote_boot_id_ = response.boot_id;
     }
-
-    // 检测到 Remote 时钟纪元发生变化
     else if (remote_boot_id_.value() != response.boot_id)
     {
-        // 清除旧时钟纪元的同步样本和时钟模型
+        // Remote 重启，清除旧纪元数据
         algorithm_.reset();
 
-        // 保存新的启动标识
+        last_accepted_t4_host_ns_.reset();
+
         remote_boot_id_ = response.boot_id;
+    }
+
+    //======================================================
+    // 检查旧模型及历史样本是否已经失效
+    //======================================================
+
+    // 检查模型是否过期
+    bool model_expired =
+        get_sync_state(t4_host_ns) == SyncState::Expired;
+
+    // 检查同步样本是否长时间中断
+    bool sample_gap_expired =
+        last_accepted_t4_host_ns_.has_value() &&
+        t4_host_ns - last_accepted_t4_host_ns_.value()
+            >= MODEL_TIMEOUT_NS;
+
+    // 如果模型过期，或者同步样本长时间中断，
+    // 则清空旧数据，重新建立时钟模型
+    if (model_expired || sample_gap_expired)
+    {
+        algorithm_.reset();
+
+        last_accepted_t4_host_ns_.reset();
     }
 
     //======================================================
     // 将同步样本交给时间同步算法
     //======================================================
 
-    return algorithm_.add_sample(response, t4_host_ns);
+    if (!algorithm_.add_sample(response, t4_host_ns))
+    {
+        return false;
+    }
+
+    // 记录最近一次成功接收的基础合法样本时间
+    last_accepted_t4_host_ns_ = t4_host_ns;
+
+    return true;
+
 
 }
 
@@ -196,6 +234,67 @@ std::optional<ClockModel>
 HostSynchronizer::get_clock_model() const
 {
     return algorithm_.get_clock_model();
+}
+
+
+//======================================================
+// 获取当前时间同步状态
+//======================================================
+
+SyncState HostSynchronizer::get_sync_state(
+    uint64_t now_host_ns) const
+{
+    // 获取当前时钟模型
+    auto model = algorithm_.get_clock_model();
+
+    // 尚未建立时钟模型
+    if (!model.has_value())
+    {
+        return SyncState::Unsynchronized;
+    }
+
+    constexpr uint64_t MAX_TIMESTAMP_NS =
+        static_cast<uint64_t>(
+            std::numeric_limits<int64_t>::max());
+
+    // 检查 Host 当前时间是否合法
+    if (now_host_ns > MAX_TIMESTAMP_NS ||
+        now_host_ns < model->latest_sample_host_ns)
+    {
+        return SyncState::Expired;
+    }
+
+    // 计算距离最后一次有效采样经过的时间
+    uint64_t elapsed_ns =
+        now_host_ns - model->latest_sample_host_ns;
+
+    // 检查时钟模型是否过期
+    if (elapsed_ns >= MODEL_TIMEOUT_NS)
+    {
+        return SyncState::Expired;
+    }
+
+    // 已经完成 Drift 估计
+    if (model->drift_estimated)
+    {
+        return SyncState::DriftSynced;
+    }
+
+    // 已经建立固定 Offset 模型
+    return SyncState::OffsetSynced;
+}
+
+//======================================================
+// 判断当前时钟模型是否可用
+//======================================================
+
+bool HostSynchronizer::is_synchronized(
+    uint64_t now_host_ns) const
+{
+    SyncState state = get_sync_state(now_host_ns);
+
+    return state == SyncState::OffsetSynced ||
+           state == SyncState::DriftSynced;
 }
 
 } // namespace clock_sync

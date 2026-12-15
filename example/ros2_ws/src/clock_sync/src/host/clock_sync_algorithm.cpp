@@ -122,16 +122,32 @@ bool ClockSyncAlgorithm::add_sample(const SyncResponse& response,uint64_t t4_hos
     // 只有成功估计出新模型时，才考虑更新
     if (new_model.has_value())
     {
-        // 满足以下任意条件时，允许更新模型：
-        // 1. 当前尚未建立时钟模型
-        // 2. 当前模型尚未进行 Drift 估计
-        // 3. 新模型已经完成 Drift 估计
-        if (!clock_model_.has_value() ||
-            !clock_model_->drift_estimated ||
-            new_model->drift_estimated)
+
+        // 根据最新的历史样本估计候选时钟模型
+        auto new_model = estimate_clock_model();
+
+        if (new_model.has_value())
         {
-            clock_model_ = new_model;
+            // 判断候选模型是否包含更新的有效测量信息
+            bool is_newer =
+                !clock_model_.has_value() ||
+                new_model->latest_sample_host_ns >
+                clock_model_->latest_sample_host_ns;
+
+            // 判断模型是否发生退化
+            bool is_not_degraded =
+                !clock_model_.has_value() ||
+                !clock_model_->drift_estimated ||
+                new_model->drift_estimated;
+
+            // 只有模型包含更新的测量信息，
+            // 并且没有发生退化时，才允许更新
+            if (is_newer && is_not_degraded)
+            {
+                clock_model_ = new_model;
+            }
         }
+
     }
 
     return true;
@@ -378,6 +394,9 @@ std::optional<ClockModel> ClockSyncAlgorithm::estimate_clock_model() const
 
     model.drift_estimated = drift_estimated;
 
+    // 记录最近参与模型拟合的 Host 样本时间中点
+    model.latest_sample_host_ns = reference.host_midpoint_ns;
+    
     return model;
 }
 

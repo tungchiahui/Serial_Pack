@@ -8,6 +8,16 @@
 namespace clock_sync
 {
 
+// Host 时间同步状态
+enum class SyncState
+{
+    Unsynchronized,
+    OffsetSynced,
+    DriftSynced,
+    Expired
+};
+
+
 class HostSynchronizer
 {
 public:
@@ -34,6 +44,12 @@ public:
     // 获取当前时钟模型
     std::optional<ClockModel> get_clock_model() const;
 
+    // 获取当前时间同步状态
+    SyncState get_sync_state(uint64_t now_host_ns) const;
+
+    // 判断当前时钟模型是否可用
+    bool is_synchronized(uint64_t now_host_ns) const;
+
 private:
 
     // 同步请求超时时间，单位 ns，暂定为 100ms
@@ -51,6 +67,11 @@ private:
     // Remote 当前的时钟纪元标识
     std::optional<uint32_t> remote_boot_id_;
 
+    // 时钟模型有效期，单位 ns，暂定为 10 秒
+    static constexpr uint64_t MODEL_TIMEOUT_NS = 10000000000ULL;
+
+    // 最近一次通过基础合法性检查的响应接收时间
+    std::optional<uint64_t> last_accepted_t4_host_ns_;
 
 };
 

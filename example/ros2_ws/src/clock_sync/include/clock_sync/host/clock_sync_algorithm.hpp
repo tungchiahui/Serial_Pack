@@ -40,6 +40,9 @@ struct ClockModel
 
     // 是否已经完成时钟频率偏差估计
     bool drift_estimated = false;
+
+    // 最近参与模型拟合的 Host 样本时间中点，单位 ns
+    uint64_t latest_sample_host_ns = 0;
 };
 
 class ClockSyncAlgorithm
