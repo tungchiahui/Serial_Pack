@@ -17,9 +17,9 @@ struct SyncRequest
 // Remote -> Host
 struct SyncResponse
 {
+    // 序列
     uint32_t seq = 0;
 
-    
     // Remote 本次启动的标识
     uint32_t boot_id = 0;
 
