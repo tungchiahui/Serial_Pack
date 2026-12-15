@@ -28,6 +28,12 @@ public:
     // 检查待处理请求是否超时
     bool check_timeout(uint64_t now_host_ns);
 
+    // 获取当前 Remote 的启动标识
+    std::optional<uint32_t> get_remote_boot_id() const;
+
+    // 获取当前时钟模型
+    std::optional<ClockModel> get_clock_model() const;
+
 private:
 
     // 同步请求超时时间，单位 ns，暂定为 100ms
@@ -41,6 +47,11 @@ private:
 
     // Host 时间同步算法
     ClockSyncAlgorithm algorithm_;
+
+    // Remote 当前的时钟纪元标识
+    std::optional<uint32_t> remote_boot_id_;
+
+
 };
 
 } // namespace clock_sync

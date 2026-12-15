@@ -156,10 +156,32 @@ bool HostSynchronizer::handle_response(const SyncResponse& response,uint64_t t4_
     // 响应匹配成功，结束本轮同步请求
     pending_request_.reset();
 
-    // C3：后续在这里检测 boot_id，
-    // 并将同步样本交给 ClockSyncAlgorithm
+    //======================================================
+    // 检查 Remote 时钟纪元
+    //======================================================
 
-    return true;
+    // 第一次收到 Remote 响应
+    if (!remote_boot_id_.has_value())
+    {
+        remote_boot_id_ = response.boot_id;
+    }
+
+    // 检测到 Remote 时钟纪元发生变化
+    else if (remote_boot_id_.value() != response.boot_id)
+    {
+        // 清除旧时钟纪元的同步样本和时钟模型
+        algorithm_.reset();
+
+        // 保存新的启动标识
+        remote_boot_id_ = response.boot_id;
+    }
+
+    //======================================================
+    // 将同步样本交给时间同步算法
+    //======================================================
+
+    return algorithm_.add_sample(response, t4_host_ns);
+
 }
 
 
