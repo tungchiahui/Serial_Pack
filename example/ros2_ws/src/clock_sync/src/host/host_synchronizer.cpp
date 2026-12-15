@@ -184,6 +184,18 @@ bool HostSynchronizer::handle_response(const SyncResponse& response,uint64_t t4_
 
 }
 
+// 获取当前 Remote 的启动标识
+std::optional<uint32_t>
+HostSynchronizer::get_remote_boot_id() const
+{
+    return remote_boot_id_;
+}
 
+// 获取当前时钟模型
+std::optional<ClockModel>
+HostSynchronizer::get_clock_model() const
+{
+    return algorithm_.get_clock_model();
+}
 
 } // namespace clock_sync
