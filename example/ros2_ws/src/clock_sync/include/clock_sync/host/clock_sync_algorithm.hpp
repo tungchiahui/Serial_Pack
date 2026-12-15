@@ -24,6 +24,22 @@ struct SyncMeasurement
     uint64_t remote_midpoint_ns = 0;
 };
 
+// 时钟同步模型
+struct ClockModel
+{
+    // Remote 参考时间，单位 ns
+    uint64_t remote_reference_ns = 0;
+
+    // 对应的 Host 参考时间，单位 ns
+    uint64_t host_reference_ns = 0;
+
+    // Host 与 Remote 的时钟速率比例
+    fp64 rate_ratio = 1.0;
+
+    // 是否已经完成时钟频率偏差估计
+    bool drift_estimated = false;
+};
+
 class ClockSyncAlgorithm
 {
 public:
@@ -43,6 +59,9 @@ public:
     // 重置时间同步算法
     void reset();
 
+    // 获取当前时钟模型
+    std::optional<ClockModel> get_clock_model() const;
+
 private:
 
     // 最大历史样本数量
@@ -53,6 +72,24 @@ private:
 
     // 历史同步样本队列
     std::deque<SyncMeasurement> samples_;
+
+    // 建立固定 Offset 模型所需的最少样本数
+    static constexpr std::size_t MIN_OFFSET_SAMPLES = 3;
+
+    // 估计 Drift 所需的最少样本数
+    static constexpr std::size_t MIN_DRIFT_SAMPLES = 8;
+
+    // 估计 Drift 所需的最小时间跨度，单位 s
+    static constexpr fp64 MIN_DRIFT_SPAN_SEC = 60.0;
+
+    // 允许的最大绝对频率偏差，单位 ppm
+    static constexpr fp64 MAX_DRIFT_PPM = 500.0;
+
+    // 当前时钟模型
+    std::optional<ClockModel> clock_model_;
+
+    // 根据历史样本估计时钟模型
+    std::optional<ClockModel> estimate_clock_model() const;
 };
 
 } // namespace clock_sync

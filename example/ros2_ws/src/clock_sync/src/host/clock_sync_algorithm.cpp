@@ -1,6 +1,9 @@
 #include "clock_sync/host/clock_sync_algorithm.hpp"
 #include <limits>
 #include <numeric> // 为了提供std::midpoint
+#include <cstddef> // 为了提供std::size_t
+#include <cmath>
+#include <algorithm>
 
 namespace clock_sync
 {
@@ -11,7 +14,7 @@ std::optional<SyncMeasurement> ClockSyncAlgorithm::calculate(const SyncResponse&
     constexpr uint64_t NS_PER_US = 1000;
 
     // 后续需要使用 int64_t 进行有符号时间差计算
-    // 记录最大的 uint64_t 数值
+    // 记录 int64_t 所支持的最大的数值，但用uint64_t保存
     constexpr uint64_t MAX_TIMESTAMP_NS = static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
 
     //==================================================
@@ -112,6 +115,9 @@ bool ClockSyncAlgorithm::add_sample(const SyncResponse& response,uint64_t t4_hos
         samples_.pop_front();
     }
 
+    // 根据最新的历史样本重新估计时钟模型
+    clock_model_ = estimate_clock_model();
+
     return true;
 }
 
@@ -167,11 +173,204 @@ std::size_t ClockSyncAlgorithm::get_sample_count() const
     return samples_.size();
 }
 
-// 清空历史同步样本
+// 清空历史同步样本和时钟模型
 void ClockSyncAlgorithm::reset()
 {
     samples_.clear();
+
+    clock_model_.reset();
 }
+
+
+//======================================================
+// 时钟模型估计
+//======================================================
+
+std::optional<ClockModel> ClockSyncAlgorithm::estimate_clock_model() const
+{
+    // 获取 RTT 滤波后的样本
+    auto filtered_samples = get_filtered_samples();
+
+    // 样本数量不足，暂时不建立时钟模型
+    if (filtered_samples.size() < MIN_OFFSET_SAMPLES)
+    {
+        return std::nullopt;
+    }
+
+    constexpr fp64 NS_PER_SEC = 1000000000.0;
+
+    //==================================================
+    // 选择参考时间
+    //==================================================
+
+    // 选择最近加入且通过 RTT 滤波的样本作为参考
+    const auto& reference = filtered_samples.back();
+
+    int64_t remote_reference =
+        static_cast<int64_t>(reference.remote_midpoint_ns);
+
+    int64_t host_reference =
+        static_cast<int64_t>(reference.host_midpoint_ns);
+
+    // 将绝对纳秒时间戳转换为相对秒数
+    auto relative_seconds = [](uint64_t timestamp,
+                               int64_t reference_ns) -> fp64
+    {
+        // 先进行整数减法，再转换为浮点数
+        int64_t delta_ns =
+            static_cast<int64_t>(timestamp) - reference_ns;
+
+        return static_cast<fp64>(delta_ns) / NS_PER_SEC;
+    };
+
+    //==================================================
+    // 计算 x 和 y 的平均值
+    //==================================================
+
+    fp64 sum_x = 0.0;
+    fp64 sum_y = 0.0;
+
+    fp64 min_x = 0.0;
+    fp64 max_x = 0.0;
+
+    for (const auto& sample : filtered_samples)
+    {
+        fp64 x = relative_seconds(
+            sample.remote_midpoint_ns, remote_reference);
+
+        fp64 y = relative_seconds(
+            sample.host_midpoint_ns, host_reference);
+
+        sum_x += x;
+        sum_y += y;
+
+        // 记录 Remote 样本的时间范围
+        min_x = std::min(min_x, x);
+        max_x = std::max(max_x, x);
+    }
+
+    fp64 count =
+        static_cast<fp64>(filtered_samples.size());
+
+    fp64 mean_x = sum_x / count;
+    fp64 mean_y = sum_y / count;
+
+    //==================================================
+    // 最小二乘法估计时钟速率比例
+    //==================================================
+
+    // 默认使用固定 Offset 模型
+    fp64 a = 1.0;
+
+    bool drift_estimated = false;
+
+    // 判断是否满足 Drift 估计条件
+    if (filtered_samples.size() >= MIN_DRIFT_SAMPLES &&
+        max_x - min_x >= MIN_DRIFT_SPAN_SEC)
+    {
+        fp64 covariance = 0.0;
+        fp64 variance = 0.0;
+
+        for (const auto& sample : filtered_samples)
+        {
+            fp64 x = relative_seconds(
+                sample.remote_midpoint_ns, remote_reference);
+
+            fp64 y = relative_seconds(
+                sample.host_midpoint_ns, host_reference);
+
+            fp64 dx = x - mean_x;
+            fp64 dy = y - mean_y;
+
+            // 最小二乘法公式的分子
+            covariance += dx * dy;
+
+            // 最小二乘法公式的分母
+            variance += dx * dx;
+        }
+
+        // 防止除以零
+        if (variance > 0.0)
+        {
+            // 计算候选时钟速率比例
+            fp64 candidate = covariance / variance;
+
+            // 将频率偏差转换为 ppm
+            fp64 drift_ppm =
+                (candidate - 1.0) * 1000000.0;
+
+            // 检查估计结果是否有效
+            if (std::isfinite(candidate) &&
+                std::abs(drift_ppm) <= MAX_DRIFT_PPM)
+            {
+                a = candidate;
+
+                drift_estimated = true;
+            }
+        }
+    }
+
+    //==================================================
+    // 计算拟合直线的截距
+    //==================================================
+
+    // y = ax + b
+    fp64 b = mean_y - a * mean_x;
+
+    // 将截距从秒转换为纳秒，并四舍五入
+    fp64 correction = std::round(b * NS_PER_SEC);
+
+    //==================================================
+    // 检查参考时间修正值的范围
+    //==================================================
+
+    // 2^63，用于检查 int64_t 转换范围
+    constexpr fp64 INT64_LIMIT = 0x1p63;
+
+    if (!std::isfinite(correction) ||
+        correction <= -INT64_LIMIT ||
+        correction >= INT64_LIMIT)
+    {
+        return std::nullopt;
+    }
+
+    int64_t correction_ns =
+        static_cast<int64_t>(correction);
+
+    // 防止参考时间修正时出现负数或整数溢出
+    if (correction_ns < -host_reference ||
+        correction_ns >
+        std::numeric_limits<int64_t>::max() - host_reference)
+    {
+        return std::nullopt;
+    }
+
+    //==================================================
+    // 建立最终时钟模型
+    //==================================================
+
+    ClockModel model;
+
+    model.remote_reference_ns =
+        static_cast<uint64_t>(remote_reference);
+
+    model.host_reference_ns =
+        static_cast<uint64_t>(
+            host_reference + correction_ns);
+
+    model.rate_ratio = a;
+
+    model.drift_estimated = drift_estimated;
+
+    return model;
+}
+
+// 获取当前时钟模型
+std::optional<ClockModel> ClockSyncAlgorithm::get_clock_model() const
+{
+    return clock_model_;
+}
+
 
 
 } // namespace clock_sync
