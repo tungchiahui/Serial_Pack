@@ -1,7 +1,6 @@
 #include "clock_sync/host/clock_sync_algorithm.hpp"
 #include <limits>
 #include <numeric> // 为了提供std::midpoint
-#include <cstddef> // 为了提供std::size_t
 #include <cmath>
 #include <algorithm>
 
@@ -115,8 +114,23 @@ bool ClockSyncAlgorithm::add_sample(const SyncResponse& response,uint64_t t4_hos
         samples_.pop_front();
     }
 
-    // 根据最新的历史样本重新估计时钟模型
-    clock_model_ = estimate_clock_model();
+    // 根据最新的历史样本估计候选时钟模型
+    auto new_model = estimate_clock_model();
+
+    // 只有成功估计出新模型时，才考虑更新
+    if (new_model.has_value())
+    {
+        // 满足以下任意条件时，允许更新模型：
+        // 1. 当前尚未建立时钟模型
+        // 2. 当前模型尚未进行 Drift 估计
+        // 3. 新模型已经完成 Drift 估计
+        if (!clock_model_.has_value() ||
+            !clock_model_->drift_estimated ||
+            new_model->drift_estimated)
+        {
+            clock_model_ = new_model;
+        }
+    }
 
     return true;
 }

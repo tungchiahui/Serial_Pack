@@ -4,6 +4,7 @@
 #include <optional>
 #include <vector>
 #include <deque>
+#include <cstddef> // 为了提供std::size_t
 
 namespace clock_sync
 {
